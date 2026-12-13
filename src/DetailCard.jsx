@@ -1,5 +1,37 @@
 import React from "react";
+import { Check, Plus, X, Heart, ArrowLeft, Trash2 } from "lucide-react";
 import { Modal, Stars } from "./ui.jsx";
+import { useOpenGenre } from "./genres.js";
+import { MoreInfo } from "./MoreInfo.jsx";
+
+// Callers write labels the way they read ("✓ Mark watched", "＋ Add to
+// watchlist"). The leading glyph becomes a real icon here, so every sheet in
+// the app gets the same icon set without each caller importing one.
+const GLYPHS = [
+  ["✓", Check],
+  ["＋", Plus],
+  ["+", Plus],
+  ["✕", X],
+  ["×", X],
+  ["❤️", Heart],
+  ["🤍", Heart],
+  ["←", ArrowLeft],
+  ["🗑", Trash2],
+];
+
+function iconLabel(label, active) {
+  if (typeof label !== "string") return [null, label];
+  for (const [glyph, Icon] of GLYPHS) {
+    if (label.startsWith(glyph)) {
+      const filled = Icon === Heart && active;
+      return [
+        <Icon key="i" aria-hidden="true" fill={filled ? "currentColor" : "none"} strokeWidth={2.25} />,
+        label.slice(glyph.length).trim(),
+      ];
+    }
+  }
+  return [null, label];
+}
 
 // The description card.
 //
@@ -35,9 +67,12 @@ export function DetailCard({
   rating = null,
   hint = null,
   footer = null,
+  tmdb = null, // { kind: "movie" | "show", id } adds cast, crew, trailer, facts
+  omdb = null,
   children,
 }) {
   const parts = facts.filter(Boolean);
+  const openGenre = useOpenGenre();
   return (
     <Modal onClose={onClose} title={title}>
       <div
@@ -65,9 +100,20 @@ export function DetailCard({
           ))}
           {tags.length > 0 && (
             <div className="genres">
-              {tags.map((t) => (
-                <span key={t}>{t}</span>
-              ))}
+              {tags.map((t) =>
+                openGenre ? (
+                  <button
+                    key={t}
+                    className="genre-link"
+                    title={`Browse ${t}`}
+                    onClick={() => openGenre(t)}
+                  >
+                    {t}
+                  </button>
+                ) : (
+                  <span key={t}>{t}</span>
+                )
+              )}
             </div>
           )}
           {extra}
@@ -79,6 +125,11 @@ export function DetailCard({
           {footer}
         </div>
       </div>
+      {tmdb?.id ? (
+        <div className="detail-more">
+          <MoreInfo kind={tmdb.kind} tmdbId={tmdb.id} omdb={omdb} />
+        </div>
+      ) : null}
       {children}
     </Modal>
   );
@@ -89,7 +140,9 @@ function ActionRow({ actions, rating = null, minor = false }) {
   if (!list.length && !rating) return null;
   return (
     <div className={`detail-actions ${minor ? "minor" : ""}`}>
-      {list.map((a) => (
+      {list.map((a) => {
+        const [icon, text] = iconLabel(a.label, a.active);
+        return (
         <button
           key={a.id}
           className={[
@@ -105,9 +158,11 @@ function ActionRow({ actions, rating = null, minor = false }) {
           title={a.title}
           onClick={a.onClick}
         >
-          {a.label}
+          {a.icon || icon}
+          {text}
         </button>
-      ))}
+        );
+      })}
       {rating && <Stars value={rating.value || 0} onChange={rating.onChange} />}
     </div>
   );

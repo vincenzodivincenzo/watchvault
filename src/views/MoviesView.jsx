@@ -212,7 +212,8 @@ function MovieDetail({ movie, patch, onRemove, onClose }) {
         m.rewatchCount ? `${m.rewatchCount} rewatch${m.rewatchCount > 1 ? "es" : ""}` : null,
       ]}
       tags={m.meta?.genres || []}
-      extra={<CommunityRatings omdb={m.omdb} />}
+      tmdb={m.meta?.tmdbId ? { kind: "movie", id: m.meta.tmdbId } : null}
+      omdb={m.omdb || null}
       overview={m.meta?.overview}
       actions={[
         {

@@ -37,7 +37,7 @@ export default function CatalogResults({ kind, query, lib, update, notify }) {
   return (
     <section className="catalog">
       <div className="catalog-head">
-        <h2>Not in your library</h2>
+        <h2>{kind === "all" ? "Movies & series on TMDB" : "Not in your library"}</h2>
         <span className="catalog-src">
           {busy ? `Searching ${source}…` : `${fresh.length} from ${source}`}
         </span>
@@ -61,7 +61,11 @@ export default function CatalogResults({ kind, query, lib, update, notify }) {
               <div className="title">{e.title}</div>
               <div className="sub">
                 <span>{e.year || "—"}</span>
-                {e.votes ? <span>★ {e.votes.toFixed(1)}</span> : null}
+                {kind === "all" ? (
+                  <span>{e.kind === "movie" ? "Movie" : "Series"}</span>
+                ) : e.votes ? (
+                  <span>★ {e.votes.toFixed(1)}</span>
+                ) : null}
               </div>
             </div>
           </div>

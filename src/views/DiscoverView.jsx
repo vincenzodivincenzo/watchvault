@@ -7,9 +7,12 @@ import {
   isCanonEpisode,
   isAiredEpisode,
  nextEpisode, epCode, } from "../ui.jsx";
+import { Check, Plus } from "lucide-react";
+import CatalogResults from "./CatalogResults.jsx";
+import { useOpenGenre } from "../genres.js";
 import { DetailCard, favoriteAction } from "../DetailCard.jsx";
 import { showSignal, lastWatchedAt } from "../schedule.js";
-import { img, recommendations, movieDetails, tvDetails } from "../tmdb.js";
+import { img, recommendations, similar, movieDetails, tvDetails } from "../tmdb.js";
 import {
   addMovieFromTmdb,
   addShowFromTmdb,
@@ -20,7 +23,16 @@ import {
 // Discover is the home page: your own library up top (keep watching, new
 // episodes, long-paused shows), then recommendations that refresh themselves.
 const STALE_MS = 6 * 60 * 60 * 1000;
-const SEEDS_PER_KIND = 5;
+// Seeds: titles whose recommendations feed Home. SEEDS_PER_KIND are drawn
+// each round from the SEED_POOL best-loved titles of each kind, so the feed
+// changes between batches instead of always asking about the same ten.
+const SEEDS_PER_KIND = 8;
+const SEED_POOL = 24;
+// Disliked titles whose recommendations are pushed down.
+const NEG_SEEDS = 4;
+// Dismiss this many suggestions from one "Because you watched X" and X stops
+// being a seed.
+const DISMISS_SEED_LIMIT = 3;
 const PAUSED_AFTER_DAYS = 60;
 
 // TMDB genre ids are stable — good enough for card tags without extra calls.
@@ -28,7 +40,7 @@ const MOVIE_GENRES = {
   28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
   99: "Documentary", 18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History",
   27: "Horror", 10402: "Music", 9648: "Mystery", 10749: "Romance",
-  878: "Sci-Fi", 53: "Thriller", 10752: "War", 37: "Western",
+  878: "Science Fiction", 53: "Thriller", 10752: "War", 37: "Western",
 };
 // These must be TMDB's own TV genre names, because that is what tvMeta stores
 // on each show and what the taste map is therefore keyed by. Shortening
@@ -54,30 +66,90 @@ function genreTags(kindApi, ids) {
 function recencyBonus(iso) {
   if (!iso) return 0;
   const days = (Date.now() - new Date(iso).getTime()) / 86400000;
-  if (days <= 90) return 100;
-  if (days <= 365) return 40;
+  if (days <= 90) return 40;
+  if (days <= 365) return 15;
   return 0;
 }
 
-function movieSeedPool(lib) {
-  const candidates = lib.movies.filter((m) => m.meta?.tmdbId && m.isWatched);
-  const score = (m) =>
-    recencyBonus(m.watchedAt) + (m.isFavorite ? 60 : 0) + (m.rating || 0) * 8;
-  return [...candidates].sort(
-    (a, b) =>
-      score(b) - score(a) || (b.watchedAt || "").localeCompare(a.watchedAt || "")
-  );
+function showProgress(s) {
+  let watched = 0;
+  let total = 0;
+  for (const se of s.seasons)
+    for (const e of se.episodes) {
+      if (!isCanonEpisode(se, e) || !isAiredEpisode(e)) continue;
+      total++;
+      if (e.isWatched) watched++;
+    }
+  return { watched, total };
 }
 
-function showSeedPool(lib) {
-  const epCount = (s) =>
-    s.seasons.reduce((t, se) => t + se.episodes.filter((e) => e.isWatched).length, 0);
-  const candidates = lib.shows.filter((s) => s.meta?.tmdbId && epCount(s) > 0);
-  const score = (s) =>
-    recencyBonus(lastWatchedAt(s, { realOnly: true })) +
-    (s.isFavorite ? 60 : 0) +
-    (s.rating || 0) * 8;
-  return [...candidates].sort((a, b) => score(b) - score(a) || epCount(b) - epCount(a));
+// What one title says about your taste, from -3 (disliked) to about +5.
+// Stars count both ways; for series, finishing counts and giving up counts
+// against. Unwatched titles say nothing.
+export function itemSignal(item, kind) {
+  const r = item.rating || 0;
+  let s;
+  if (kind === "movie") {
+    if (!item.isWatched) return 0;
+    s = 1;
+  } else {
+    const { watched, total } = showProgress(item);
+    if (!watched) return 0;
+    const frac = total ? watched / total : 0;
+    const last = lastWatchedAt(item, { realOnly: true });
+    const stale = !last || Date.now() - new Date(last).getTime() > 180 * 86400000;
+    if (item.status === "stopped") s = -2;
+    else if (frac >= 0.8) s = 2;
+    else if (frac < 0.3 && stale) s = -1;
+    else s = 1;
+  }
+  if (r >= 4) s += r - 2;
+  else if (r === 2) s = -2;
+  else if (r === 1) s = -3;
+  if (item.isFavorite) s += 2;
+  return s;
+}
+
+function lastSeen(item, kind) {
+  return kind === "movie" ? item.watchedAt : lastWatchedAt(item, { realOnly: true });
+}
+
+// Liked titles, best first: how much you liked it, then how recently.
+function seedPool(lib, kind, blocked) {
+  const list = kind === "movie" ? lib.movies : lib.shows;
+  return list
+    .filter((x) => x.meta?.tmdbId && !blocked.has(x.title))
+    .map((x) => ({ x, sig: itemSignal(x, kind) }))
+    .filter((c) => c.sig >= 2)
+    .map((c) => ({ ...c, score: c.sig * 20 + recencyBonus(lastSeen(c.x, kind)) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, SEED_POOL);
+}
+
+// Weighted draw without replacement: favourites come up most often, but
+// every liked title in the pool gets a turn across batches.
+function drawSeeds(pool, n) {
+  const left = [...pool];
+  const out = [];
+  while (out.length < n && left.length) {
+    const total = left.reduce((t, c) => t + c.score, 0);
+    let r = Math.random() * total;
+    let i = 0;
+    while (i < left.length - 1 && (r -= left[i].score) > 0) i++;
+    out.push(left.splice(i, 1)[0].x);
+  }
+  return out;
+}
+
+function negativeSeeds(lib) {
+  const all = [
+    ...lib.movies.filter((m) => m.meta?.tmdbId).map((x) => ({ x, kindApi: "movie", sig: itemSignal(x, "movie") })),
+    ...lib.shows.filter((s) => s.meta?.tmdbId).map((x) => ({ x, kindApi: "tv", sig: itemSignal(x, "show") })),
+  ];
+  return all
+    .filter((c) => c.sig <= -2)
+    .sort((a, b) => (lastSeen(b.x, b.kindApi === "movie" ? "movie" : "show") || "").localeCompare(lastSeen(a.x, a.kindApi === "movie" ? "movie" : "show") || ""))
+    .slice(0, NEG_SEEDS);
 }
 
 function dismissedInfo(lib) {
@@ -86,42 +158,51 @@ function dismissedInfo(lib) {
   // Keyed by genre NAME so it can be compared against the taste map, which is
   // also keyed by name. Counting raw ids made the two incomparable.
   const byGenre = new Map();
-  for (const d of list)
+  const bySeed = new Map();
+  for (const d of list) {
     for (const g of genreNames(d.kind === "movie" ? "movie" : "tv", d.genreIds))
       byGenre.set(g, (byGenre.get(g) || 0) + 1);
-  return { ids, byGenre };
-}
-
-// What you love, as genre names — used to boost matching recommendations.
-function tasteGenres(lib) {
-  const taste = new Map();
-  const bump = (item, weight) => {
-    if (!weight) return;
-    for (const g of item.meta?.genres || [])
-      taste.set(g, (taste.get(g) || 0) + weight);
-  };
-  for (const m of lib.movies)
-    if (m.isWatched)
-      bump(
-        m,
-        (m.isFavorite ? 2 : 0) +
-          (m.rating >= 4 ? 2 : 0) +
-          (recencyBonus(m.watchedAt) ? 1 : 0)
-      );
-  for (const s of lib.shows) {
-    const watched = s.seasons.some((se) => se.episodes.some((e) => e.isWatched));
-    if (watched)
-      bump(
-        s,
-        (s.isFavorite ? 2 : 0) +
-          (s.rating >= 4 ? 2 : 0) +
-          (recencyBonus(lastWatchedAt(s, { realOnly: true })) ? 1 : 0)
-      );
+    if (d.because) bySeed.set(d.because, (bySeed.get(d.because) || 0) + 1);
   }
-  return taste;
+  const blockedSeeds = new Set([...bySeed].filter(([, n]) => n >= DISMISS_SEED_LIMIT).map(([t]) => t));
+  return { ids, byGenre, blockedSeeds };
 }
 
-// Junk filter: enough votes and a decent score, or it doesn't enter the feed.
+// Taste per genre, from what you finish and how you rate, not from what you
+// merely start. `net` can go negative; `liked` only counts the positives, for
+// weighing dismissals against.
+function tasteGenres(lib) {
+  const net = new Map();
+  const liked = new Map();
+  const bump = (item, sig) => {
+    if (!sig) return;
+    for (const g of item.meta?.genres || []) {
+      net.set(g, (net.get(g) || 0) + sig);
+      if (sig > 0) liked.set(g, (liked.get(g) || 0) + sig);
+    }
+  };
+  for (const m of lib.movies) bump(m, itemSignal(m, "movie"));
+  for (const s of lib.shows) bump(s, itemSignal(s, "show"));
+  const max = Math.max(1, ...[...net.values()].map(Math.abs));
+  return { net, liked, max };
+}
+
+// Share of what you have watched, per release decade.
+function eraShares(lib) {
+  const counts = new Map();
+  let n = 0;
+  const add = (y) => {
+    if (!y) return;
+    const d = Math.floor(Number(y) / 10) * 10;
+    counts.set(d, (counts.get(d) || 0) + 1);
+    n++;
+  };
+  for (const m of lib.movies) if (m.isWatched) add(m.year);
+  for (const s of lib.shows)
+    if (showProgress(s).watched) add(s.meta?.firstAirDate?.slice(0, 4) || s.year);
+  return (year) => (n && year ? (counts.get(Math.floor(Number(year) / 10) * 10) || 0) / n : 0);
+}
+
 function passesQuality(r, kindApi) {
   const votes = r.vote_count ?? 0;
   const score = r.vote_average ?? 0;
@@ -129,6 +210,7 @@ function passesQuality(r, kindApi) {
 }
 
 function toRec(r, kindApi, seedTitle) {
+  // seedTitle is the "Because you watched" title; dismissals are counted per seed.
   const kind = kindApi === "tv" ? "show" : "movie";
   return {
     id: r.id,
@@ -148,44 +230,59 @@ function toRec(r, kindApi, seedTitle) {
 export async function buildDiscover(lib, key, round) {
   const dismissed = dismissedInfo(lib);
   const taste = tasteGenres(lib);
+  const era = eraShares(lib);
   const page = 1 + (round % 2);
   const seeds = [
-    ...showSeedPool(lib).slice(0, SEEDS_PER_KIND).map((s) => ({ kindApi: "tv", item: s })),
-    ...movieSeedPool(lib).slice(0, SEEDS_PER_KIND).map((m) => ({ kindApi: "movie", item: m })),
+    ...drawSeeds(seedPool(lib, "show", dismissed.blockedSeeds), SEEDS_PER_KIND).map((s) => ({ kindApi: "tv", item: s })),
+    ...drawSeeds(seedPool(lib, "movie", dismissed.blockedSeeds), SEEDS_PER_KIND).map((m) => ({ kindApi: "movie", item: m })),
   ];
+
+  // Every request in parallel: recommendations for each seed, "similar" for
+  // the first few of each kind, and recommendations of disliked titles.
+  const fetchSeed = async (seed, i) => {
+    const id = seed.item.meta.tmdbId;
+    const want = [recommendations(key, seed.kindApi, id, page)];
+    if (i % SEEDS_PER_KIND < 3) want.push(similar(key, seed.kindApi, id, 1));
+    const lists = await Promise.allSettled(want);
+    return lists.flatMap((l) => (l.status === "fulfilled" ? l.value : []));
+  };
+  const negs = negativeSeeds(lib);
+  const [seedResults, negResults] = await Promise.all([
+    Promise.all(seeds.map(fetchSeed)),
+    Promise.all(
+      negs.map((n) => recommendations(key, n.kindApi, n.x.meta.tmdbId, 1).catch(() => []))
+    ),
+  ]);
+  // How often each title turns up next to things you disliked.
+  const negHits = new Map();
+  negResults.forEach((recs, i) => {
+    const kind = negs[i].kindApi === "tv" ? "show" : "movie";
+    for (const r of recs) negHits.set(`${kind}-${r.id}`, (negHits.get(`${kind}-${r.id}`) || 0) + 1);
+  });
 
   const perSeed = [];
   const byId = new Map();
-  for (const seed of seeds) {
-    let recs = [];
-    try {
-      recs = await recommendations(key, seed.kindApi, seed.item.meta.tmdbId, page);
-    } catch {
-      continue;
-    }
+  seeds.forEach((seed, si) => {
     const items = [];
-    for (const r of recs) {
+    const mine = new Set();
+    for (const r of seedResults[si]) {
       if (!passesQuality(r, seed.kindApi)) continue;
       const kind = seed.kindApi === "tv" ? "show" : "movie";
+      const k = `${kind}-${r.id}`;
+      if (mine.has(k)) continue; // recommendations and similar can overlap
+      mine.add(k);
       if (inLibrary(lib, seed.kindApi === "tv" ? "tv" : "movie", r.id)) continue;
-      if (dismissed.ids.has(`${kind}-${r.id}`)) continue;
+      if (dismissed.ids.has(k)) continue;
       const rec = toRec(r, seed.kindApi, seed.item.title);
       items.push(rec);
-      const k = `${rec.kind}-${rec.id}`;
       const cur = byId.get(k);
       if (cur) cur.hits++;
       else byId.set(k, { ...rec, hits: 1 });
-      if (items.length >= 14) break;
+      if (items.length >= 18) break;
     }
     if (items.length)
-      perSeed.push({
-        seed: seed.item.title,
-        kindApi: seed.kindApi,
-        tmdbId: seed.item.meta.tmdbId,
-        page,
-        items,
-      });
-  }
+      perSeed.push({ seed: seed.item.title, kindApi: seed.kindApi, tmdbId: seed.item.meta.tmdbId, page, items });
+  });
 
   // A dismissal is evidence against a genre only in proportion to how much you
   // have actually loved that genre. Counting dismissals absolutely meant seven
@@ -194,23 +291,54 @@ export async function buildDiscover(lib, key, round) {
   // d/(d+t) is self-normalising: it approaches the cap when there is no
   // countervailing evidence, and collapses to nearly zero when there is.
   const MAX_GENRE_PENALTY = 3;
+  const namesOf = (rec) => genreNames(rec.kind === "movie" ? "movie" : "tv", rec.genreIds);
   const genrePenalty = (rec) =>
-    genreNames(rec.kind === "movie" ? "movie" : "tv", rec.genreIds).reduce(
-      (p, name) => {
-        const no = dismissed.byGenre.get(name) || 0;
-        if (!no) return p;
-        const yes = taste.get(name) || 0;
-        return p + (MAX_GENRE_PENALTY * no) / (no + yes);
-      },
-      0
-    );
-  const tasteBoost = (rec) =>
-    (rec.tags || []).reduce((b, name) => b + Math.min(taste.get(name) || 0, 6) * 0.6, 0);
-  const rank = (r) => r.hits * 10 + (r.vote || 0) + tasteBoost(r) - genrePenalty(r);
+    namesOf(rec).reduce((p, name) => {
+      const no = dismissed.byGenre.get(name) || 0;
+      if (!no) return p;
+      const yes = taste.liked.get(name) || 0;
+      return p + (MAX_GENRE_PENALTY * no) / (no + yes);
+    }, 0);
+  // -4..+4: the average of how you feel about each of its genres.
+  const tasteBoost = (rec) => {
+    const names = namesOf(rec);
+    if (!names.length) return 0;
+    return (4 * names.reduce((t, n) => t + (taste.net.get(n) || 0) / taste.max, 0)) / names.length;
+  };
+  const rank = (r) =>
+    r.hits * 10 +
+    (r.vote || 0) +
+    tasteBoost(r) +
+    5 * era(r.year) -
+    genrePenalty(r) -
+    6 * (negHits.get(`${r.kind}-${r.id}`) || 0);
 
+  // Top picks with a variety pass: each pick makes the next one from the same
+  // main genre or the same seed a little less likely, so twelve crime dramas
+  // from one show cannot fill the row.
   const claimed = new Set();
-  const topPicks = [...byId.values()].sort((a, b) => rank(b) - rank(a)).slice(0, 12);
-  for (const t of topPicks) claimed.add(`${t.kind}-${t.id}`);
+  const pool = [...byId.values()].sort((a, b) => rank(b) - rank(a)).slice(0, 80);
+  const genreUsed = new Map();
+  const seedUsed = new Map();
+  const topPicks = [];
+  while (topPicks.length < 12 && pool.length) {
+    let best = 0;
+    let bestScore = -Infinity;
+    pool.forEach((r, i) => {
+      const g = namesOf(r)[0];
+      const sc = rank(r) - 3 * (genreUsed.get(g) || 0) - 4 * (seedUsed.get(r.because) || 0);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = i;
+      }
+    });
+    const pick = pool.splice(best, 1)[0];
+    topPicks.push(pick);
+    claimed.add(`${pick.kind}-${pick.id}`);
+    const g = namesOf(pick)[0];
+    genreUsed.set(g, (genreUsed.get(g) || 0) + 1);
+    seedUsed.set(pick.because, (seedUsed.get(pick.because) || 0) + 1);
+  }
 
   const rows = [];
   for (const ps of perSeed) {
@@ -236,7 +364,7 @@ function timeAgo(iso) {
   return `${Math.round(h / 24)}d ago`;
 }
 
-export default function DiscoverView({ lib, update, notify, onOpenShow }) {
+export default function DiscoverView({ lib, query = "", update, notify, onOpenShow, onOpenMovie }) {
   const key = lib.settings?.tmdbKey;
   const data = lib.discover;
   const [loading, setLoading] = useState(false);
@@ -246,6 +374,24 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
   const running = useRef(false);
 
   const stale = !data || Date.now() - new Date(data.generatedAt).getTime() > STALE_MS;
+
+  // The feed is cached for hours, and titles get added from the shelves and
+  // search in the meantime. Filter at render so nothing you already own or
+  // dismissed is ever suggested, whenever the feed was built.
+  const feed = useMemo(() => {
+    if (!data) return null;
+    const dismissed = dismissedInfo(lib);
+    const keep = (x) =>
+      !dismissed.ids.has(`${x.kind}-${x.id}`) &&
+      !inLibrary(lib, x.kind === "movie" ? "movie" : "tv", x.id);
+    return {
+      ...data,
+      topPicks: data.topPicks.filter(keep),
+      rows: data.rows
+        .map((row) => ({ ...row, items: row.items.filter(keep) }))
+        .filter((row) => row.items.length > 0),
+    };
+  }, [data, lib.movies, lib.shows, lib.notInterested]);
 
   useEffect(() => {
     if (key && stale && !running.current) refresh();
@@ -324,6 +470,7 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
         tmdbId: rec.id,
         title: rec.title,
         genreIds: rec.genreIds || [],
+        because: rec.because || null,
         at: new Date().toISOString(),
       });
       dropEverywhere(next, rec);
@@ -358,9 +505,14 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
         patch((x) => (x.rating = log.rating));
       }
       if (log?.favorite) patch((x) => (x.isFavorite = true));
+      // One-tap "Seen" has no real date: keep it out of the time charts the
+      // same way imported history is (series episodes are already bulk).
+      if (log?.quick && rec.kind === "movie") patch((x) => (x.bulk = true));
       update((next) => dropEverywhere(next, rec));
       notify(
-        log?.watched
+        log?.quick
+          ? `“${title}” marked as seen · rate it any time from its card`
+          : log?.watched
           ? `“${title}” logged as watched${log.rating ? ` · ★ ${log.rating}` : ""}`
           : `Added “${title}” to your ${log?.favorite ? "library as a favorite" : "watchlist"}`
       );
@@ -432,6 +584,19 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
     );
   }
 
+  if (query.trim().length >= 2) {
+    return (
+      <HomeSearch
+        lib={lib}
+        query={query}
+        update={update}
+        notify={notify}
+        onOpenShow={onOpenShow}
+        onOpenMovie={onOpenMovie}
+      />
+    );
+  }
+
   return (
     <div>
       <h2 className="greeting">{greeting}.</h2>
@@ -470,17 +635,18 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
         </div>
       )}
 
-      {data?.topPicks.length > 0 && (
+      {feed?.topPicks.length > 0 && (
         <RecShelf
           title="Top picks for you"
-          items={data.topPicks}
+          items={feed.topPicks}
           adding={adding}
           onOpen={setOpenRec}
           onAdd={(r) => add(r, null)}
+          onSeen={(r) => add(r, { watched: true, date: new Date().toISOString().slice(0, 10), quick: true })}
           onDismiss={dismiss}
         />
       )}
-      {data?.rows.map((row) => (
+      {feed?.rows.map((row) => (
         <RecShelf
           key={row.seed}
           title={`Because you watched ${row.seed}`}
@@ -488,6 +654,7 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
           adding={adding}
           onOpen={setOpenRec}
           onAdd={(r) => add(r, null)}
+          onSeen={(r) => add(r, { watched: true, date: new Date().toISOString().slice(0, 10), quick: true })}
           onDismiss={dismiss}
           onMore={row.tmdbId ? () => loadMore(row) : null}
           moreBusy={moreBusy === row.seed}
@@ -506,6 +673,61 @@ export default function DiscoverView({ lib, update, notify, onOpenShow }) {
           onClose={() => setOpenRec(null)}
         />
       )}
+    </div>
+  );
+}
+
+// Home's search: anything you own first, then films and series from TMDB.
+// Clicking an owned title opens it on its own shelf; a TMDB result opens the
+// same sheet every catalogue result uses.
+function HomeSearch({ lib, query, update, notify, onOpenShow, onOpenMovie }) {
+  const q = query.trim().toLowerCase();
+  const mine = useMemo(() => {
+    const hit = (t) => (t || "").toLowerCase().includes(q);
+    return [
+      ...lib.movies.filter((m) => hit(m.title)).map((m) => ({ kind: "movie", item: m })),
+      ...lib.shows.filter((s) => hit(s.title)).map((s) => ({ kind: "show", item: s })),
+    ]
+      .sort((a, b) => {
+        // Titles that start with the query come first, then alphabetical.
+        const as = a.item.title.toLowerCase().startsWith(q) ? 0 : 1;
+        const bs = b.item.title.toLowerCase().startsWith(q) ? 0 : 1;
+        return as - bs || a.item.title.localeCompare(b.item.title);
+      })
+      .slice(0, 24);
+  }, [lib.movies, lib.shows, q]);
+
+  return (
+    <div>
+      <section className="catalog">
+        <div className="catalog-head">
+          <h2>In your library</h2>
+          <span className="catalog-src">{mine.length}</span>
+        </div>
+        {mine.length === 0 ? (
+          <p className="catalog-note">Nothing you own matches “{query.trim()}”.</p>
+        ) : (
+          <div className="poster-grid">
+            {mine.map(({ kind, item }) => (
+              <div
+                className="card"
+                key={item.uuid}
+                onClick={() => (kind === "movie" ? onOpenMovie(item.uuid) : onOpenShow(item.uuid))}
+              >
+                <Poster item={item} />
+                <div className="info">
+                  <div className="title">{item.title}</div>
+                  <div className="sub">
+                    <span>{item.year || item.meta?.year || ""}</span>
+                    <span>{kind === "movie" ? "Movie" : "Series"}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <CatalogResults kind="all" query={query} lib={lib} update={update} notify={notify} />
     </div>
   );
 }
@@ -542,15 +764,14 @@ function LibShelf({ title, rows, onOpenShow, onMarkNext }) {
                 <div className="next-ep">Next · {epCode(next)}</div>
                 <Progress value={watched} max={total} />
                 <button
-                  className="btn small primary"
-                  style={{ width: "100%", marginTop: 7, justifyContent: "center" }}
+                  className="btn small primary card-cta"
                   title={next.name || undefined}
                   onClick={(e) => {
                     e.stopPropagation();
                     onMarkNext(s.uuid);
                   }}
                 >
-                  ✓ Watched {epCode(next)}
+                  <Check aria-hidden="true" strokeWidth={2.5} /> Watched {epCode(next)}
                 </button>
               </div>
             </div>
@@ -561,7 +782,8 @@ function LibShelf({ title, rows, onOpenShow, onMarkNext }) {
   );
 }
 
-function RecShelf({ title, items, adding, onOpen, onAdd, onDismiss, onMore, moreBusy }) {
+function RecShelf({ title, items, adding, onOpen, onAdd, onSeen, onDismiss, onMore, moreBusy }) {
+  const openGenre = useOpenGenre();
   return (
     <div className="shelf">
       <h3>
@@ -604,23 +826,51 @@ function RecShelf({ title, items, adding, onOpen, onAdd, onDismiss, onMore, more
               {r.tags?.length ? (
                 <div className="tags">
                   {r.tags.map((t) => (
-                    <span className="tag" key={t}>
+                    <button
+                      className="tag genre-link"
+                      key={t}
+                      title={`Browse ${t}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openGenre?.(t);
+                      }}
+                    >
                       {t}
-                    </span>
+                    </button>
                   ))}
                 </div>
               ) : null}
-              <button
-                className="btn small primary"
-                style={{ width: "100%", marginTop: 7, justifyContent: "center" }}
-                disabled={adding === `${r.kind}-${r.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onAdd(r);
-                }}
-              >
-                {adding === `${r.kind}-${r.id}` ? "Adding…" : "＋ Watchlist"}
-              </button>
+              <div className="card-cta card-cta-row">
+                <button
+                  className="btn small primary"
+                  disabled={adding === `${r.kind}-${r.id}`}
+                  title="Add to your watchlist"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAdd(r);
+                  }}
+                >
+                  {adding === `${r.kind}-${r.id}` ? (
+                    "Adding…"
+                  ) : (
+                    <>
+                      <Plus aria-hidden="true" strokeWidth={2.5} /> Watchlist
+                    </>
+                  )}
+                </button>
+                <button
+                  className="btn small seen-btn"
+                  disabled={adding === `${r.kind}-${r.id}`}
+                  title="Already seen it: log it and stop suggesting it"
+                  aria-label={`Mark ${r.title} as seen`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSeen(r);
+                  }}
+                >
+                  <Check aria-hidden="true" strokeWidth={2.75} /> Seen
+                </button>
+              </div>
             </div>
           </div>
         ))}
@@ -629,9 +879,15 @@ function RecShelf({ title, items, adding, onOpen, onAdd, onDismiss, onMore, more
   );
 }
 
+// A suggestion is either a title you have not seen or one you have. The sheet
+// asks which first, and only then shows what fits: "I've seen it" swaps in the
+// date, the stars and the heart, and drops Watchlist and Not interested, which
+// make no sense for a title you already watched.
 function RecDetail({ rec, tmdbKey, adding, onAdd, onDismiss, onClose }) {
   const [det, setDet] = useState(null);
+  const [seen, setSeen] = useState(false);
   const [rating, setRating] = useState(0);
+  const [fav, setFav] = useState(false);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const today = new Date().toISOString().slice(0, 10);
 
@@ -646,6 +902,39 @@ function RecDetail({ rec, tmdbKey, adding, onAdd, onDismiss, onClose }) {
   }, [rec.id, rec.kind, tmdbKey]);
 
   const busy = adding === `${rec.kind}-${rec.id}`;
+
+  const actions = seen
+    ? [
+        {
+          id: "log",
+          label: busy ? "Logging…" : `✓ Log as watched${rating ? ` · ★ ${rating}` : ""}`,
+          variant: "primary",
+          disabled: busy,
+          onClick: () => onAdd(rec, { watched: true, date, rating, favorite: fav }),
+        },
+        favoriteAction(fav, () => setFav((v) => !v), { disabled: busy }),
+      ]
+    : [
+        {
+          id: "seen",
+          label: "✓ I've seen it",
+          variant: "primary",
+          disabled: busy,
+          onClick: () => setSeen(true),
+        },
+        {
+          id: "list",
+          label: busy ? "Adding…" : "＋ Add to watchlist",
+          disabled: busy,
+          onClick: () => onAdd(rec, null),
+        },
+        {
+          id: "dismiss",
+          label: "✕ Not interested",
+          disabled: busy,
+          onClick: () => onDismiss(rec),
+        },
+      ];
 
   return (
     <DetailCard
@@ -669,42 +958,29 @@ function RecDetail({ rec, tmdbKey, adding, onAdd, onDismiss, onClose }) {
       tags={(det?.genres || []).map((g) => g.name)}
       overview={rec.overview || det?.overview || "No description available."}
       aside={
-        <label className="detail-date">
-          Watched on{" "}
-          <input
-            type="date"
-            value={date}
-            max={today}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </label>
+        seen ? (
+          <label className="detail-date">
+            Watched on{" "}
+            <input
+              type="date"
+              value={date}
+              max={today}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </label>
+        ) : null
       }
-      actions={[
-        {
-          id: "seen",
-          label: `✓ Seen it${rating ? ` · ★ ${rating}` : ""}`,
-          variant: "primary",
-          disabled: busy,
-          onClick: () => onAdd(rec, { watched: true, date, rating }),
-        },
-        {
-          id: "list",
-          label: "＋ Add to watchlist",
-          disabled: busy,
-          onClick: () => onAdd(rec, { rating }),
-        },
-        favoriteAction(false, () => onAdd(rec, { favorite: true, rating }), {
-          disabled: busy,
-        }),
-        {
-          id: "dismiss",
-          label: "✕ Not interested",
-          disabled: busy,
-          onClick: () => onDismiss(rec),
-        },
-      ]}
-      rating={{ value: rating, onChange: (v) => setRating(v || 0) }}
-      hint="“Seen it” logs it on the date above; the stars come with it either way."
+      actions={actions}
+      rating={seen ? { value: rating, onChange: (v) => setRating(v || 0) } : null}
+      tmdb={{ kind: rec.kind, id: rec.id }}
+      minorActions={
+        seen ? [{ id: "back", label: "← Not seen it", disabled: busy, onClick: () => setSeen(false) }] : []
+      }
+      hint={
+        seen && rec.kind === "show"
+          ? "Logs every aired episode on that date (kept out of time charts as logged history)."
+          : null
+      }
     />
   );
 }

@@ -1,95 +1,103 @@
-# WatchVault — Brand Guidelines
+# WatchVault: Brand Guidelines
 
-**Concept: the personal cinema archive.** WatchVault is not a social app — it's
-your private vault of everything you've watched. The identity borrows from the
-places films live: the warm dark of a screening room, the amber of a marquee
-bulb and projector beam, the cream of an old ticket stub, the typewritten index
-card of a film archive. Warm, analog, a little literary — never neon, never
-"tech startup blue".
+**Concept: clay.** WatchVault is your private archive of everything you have
+watched, and it should feel like a set of objects you can pick up: soft,
+tactile, a little playful. Posters carry the colour; the interface around them
+is lilac paper under a film grain, with one violet accent and one tangerine
+counterpart.
+
+The physical rule behind every component:
+
+- **Raised** (soft highlight on top, soft shadow below) = something you press:
+  buttons, chips, cards, the active nav pill.
+- **Sunken** (inner shadow) = something you type into or that holds a value:
+  inputs, date fields, progress tracks, chart tracks, count badges.
+- **Pressed in** = a toggle that is on (Favorite, an active filter chip).
+  On-state never looks like the primary button.
+
+The component base is **shadcn/ui** (Radix + Tailwind 4, `src/components/ui`),
+skinned by these tokens. Icons are **Lucide**; sheet buttons turn a leading
+glyph in their label (`✓ ＋ ✕ ❤️ 🤍 ←`) into the matching Lucide icon, so
+callers never import icons for actions.
 
 ---
 
 ## 1. Color
 
-Two set moods. **Screening Room** (dark) is the primary identity; **Matinée**
-(light) is the daytime companion. Both are *warm* — no pure blacks, whites or
-grays anywhere.
+Light (**Clay**) is the default; dark (**Clay Night**) is its companion.
 
-### Screening Room (dark)
+| Role | Clay (light) | Clay Night (dark) | Use |
+|---|---|---|---|
+| Page | `#ebe8f2` | `#14121f` | window background, with a violet glow top-left and a tangerine glow bottom-right |
+| Surface | `#f8f7fc` | `#1d1a2c` | cards, panels, sheets |
+| Surface-2 / 3 | `#efedf6` / `#e3e0ee` | `#262238` / `#312c47` | sunken wells, inputs |
+| Ink | `#1c1a2e` | `#f3f1fb` | primary text |
+| Ink-2 | `#4a4763` | `#c6c2da` | secondary text, overview prose |
+| Muted | `#6c6985` | `#9894b0` | labels, hints (passes 4.5:1 on surface) |
+| **Violet** (accent) | `#6a4cf5` | `#7a5cff` | primary buttons, active state, links; white text on it |
+| Tangerine (accent-2) | `#ff7a45` | `#ff8a4c` | logo and page glow only, never a button |
+| Good | `#12a179` | `#2fcf98` | watched checks |
+| Danger | `#e5484d` | `#ff6b70` | destructive actions only |
+| Star | `#f5a524` | `#ffb938` | rating stars only |
 
-| Role | Hex | Use |
+**Grain:** `--grain` is an SVG noise tile laid over the whole page
+(`body::after`, 7% light, 9% dark) and inside every filled accent (primary
+buttons, progress, bars, checks), so colour reads as a material.
+
+### Chart colors
+
+| Series | Light (`#f8f7fc`) | Dark (`#1d1a2c`) |
 |---|---|---|
-| Page | `#141210` | window background |
-| Surface | `#1c1917` | panels, cards |
-| Surface-2 / 3 | `#26211d` / `#322b25` | inputs, hovers, wells |
-| Ink | `#f5f0e6` | primary text (warm white) |
-| Ink-2 | `#cbc2b2` | secondary text |
-| Muted | `#8f8778` | labels, hints |
-| **Marquee Amber** | `#e89b2e` | THE brand accent: primary buttons, active states, links |
-| Amber ink | `#201503` | text **on** amber (never white on amber) |
-| Velvet Red | `#e0655f` | danger and destructive actions only |
-| Reel Green | `#3fa35c` | success, watched |
-| Star Gold | `#eda100` | rating stars only |
+| Movies | `#6a4cf5` violet | `#8f78ff` |
+| Episodes / TV | `#e8692e` tangerine | `#ff8a4c` |
 
-### Matinée (light)
+Violet and tangerine stay apart under the common colour-vision deficiencies
+and each clears 3:1 on its surface. Calendar heat ramp (sequential violet):
+light `#e9e5f5 → #cfc3fb → #a993f8 → #7d5ff3 → #4f2fc9`;
+dark `#262238 → #3b2f7a → #5a45c0 → #7d62f5 → #b8a8ff`.
+Bars are rounded (7px), sit on faint 45px gridlines, carry a top highlight
+and grain; horizontal bars sit in a sunken pill track.
 
-| Role | Hex | Use |
-|---|---|---|
-| Page | `#f5efe4` | window background (aged paper) |
-| Surface | `#fffdf8` | panels, cards (ticket cream) |
-| Surface-2 / 3 | `#f2ebdd` / `#e6dcc8` | inputs, hovers, wells |
-| Ink | `#201b15` | primary text (warm near-black) |
-| Ink-2 / Muted | `#5a5348` / `#90887a` | secondary / labels |
-| **Deep Amber** | `#9c6404` | accent on cream (darker for contrast); text on it `#fffdf8` |
-| Velvet Red | `#c23b34` | danger |
-| Reel Green | `#2e7d32` | success |
-| Star Gold | `#d99500` | rating stars |
+**Rules:** violet = interaction, green = watched, red = destructive, gold =
+stars. Text always wears ink tokens, never series colours.
 
-### Chart colors (validated, do not eyeball-substitute)
-
-Charts never reuse UI accent tokens directly — these pairs passed CVD-separation,
-lightness-band and 3:1 contrast checks against their exact surfaces:
-
-| Series | Dark (`#1c1917`) | Light (`#fffdf8`) |
-|---|---|---|
-| Movies | `#cc7f0d` | `#c07508` |
-| Episodes / TV | `#218a6c` | `#0f8a68` |
-
-Calendar heat ramp (sequential amber, low→high):
-dark `#322b25 → #6b4a08 → #98690a → #cc7f0d → #f0aa3e`;
-light `#ece4d3 → #f0d9a4 → #e3b45c → #c07508 → #7d4e04`.
-
-**Rules:** amber = interaction, green = state "watched", red = destructive,
-gold = stars. Never use amber for success, red for a data series, or star gold
-for buttons. Text always wears ink tokens, never series colors.
-
-## 2. Typography (all free on Google Fonts)
+## 2. Typography (all free, bundled via Fontsource)
 
 | Font | Role | Rules |
 |---|---|---|
-| **Fraunces** (variable) | Display: page titles, panel & modal headings, hero stat numbers, wordmark | Weights 550–700, optical size high (`opsz 32`). The wordmark *WatchVault* is Fraunces **italic** 600. Never use for body text or buttons. |
-| **Instrument Sans** (variable) | Everything else: body, buttons, chips, inputs, labels | 400 body, 500–600 emphasis/buttons. Line-height ~1.45. |
-| **JetBrains Mono** (variable) | Archive-card accents: episode codes (`S02E07`), dates, chart axis labels, counts, rating-source tags | Small sizes only (10–12px). This is seasoning — never paragraphs. |
-
-Loading: bundled locally via Fontsource (`@fontsource-variable/fraunces`,
-`…/instrument-sans`, `…/jetbrains-mono`) so the app works offline; on the web
-the same three come from Google Fonts.
+| **Bricolage Grotesque** (variable) | Display: page titles, sheet titles, shelf headings, hero numbers, wordmark | 700 to 800, tight tracking (-0.02 to -0.04em). No italics anywhere. |
+| **Plus Jakarta Sans** (variable) | Everything else | 14.5px body at 1.5 line-height; 600 to 650 for buttons and labels. Nothing below 11.5px. |
+| **Geist Mono** (variable) | Metadata: episode codes, dates, axis labels, counts | Small sizes only. Never paragraphs, never tags. |
 
 ## 3. Shape & space
 
-- Radius: 10px cards/inputs, 14px modals, 20px chips (pill), 50% checks.
-- Hairline borders everywhere (`--hairline`), shadows only in light mode and
-  only soft warm ones — dark mode separates by surface steps, not shadows.
-- Posters are sacred: 2:3, never cropped, never tinted. Badges sit on top with
-  blur, 6px radius: state top-left, ❤️ top-right, ENDED bottom-right.
-  **ENDED wears the neutral scrim, never red.** A finished series is the
-  ordinary condition of most of the library, not a warning; on a shelf of
-  ended shows a red tag on each one is noise that outranks the posters.
-- Active nav carries a 3px amber beam in the sidebar gutter, vertically
-  centred and inset, plus a warm amber falloff across the left third of the
-  pill — the "projector beam". **Never draw it as an inset box-shadow:** the
-  shadow follows the pill's 8px radius and renders as a tapering arc around
-  the corners instead of a bar.
+- Radius scale: 10px small controls, 14px buttons and inputs, 20px cards and
+  panels, 26px sheets, pill for chips and tags.
+- Depth comes from the clay shadows (`--card-shadow`, `--clay-hi`,
+  `--clay-sink`), not from borders: raised surfaces have no border.
+- Posters are sacred: 2:3, never cropped, never tinted. Badges sit on top as
+  blurred pills: state top-left, heart top-right, ENDED bottom-right in the
+  neutral scrim, never red.
+- Motion: buttons lift 1px on hover and sink 1px on press; cards lift 4px
+  with a slight tilt. All of it switches off under `prefers-reduced-motion`.
+
+## 3a. Logo
+
+Apple-style and flat: one white glyph (a ring around a rounded play
+button) on a smooth violet tile with a warm tangerine corner. No grain,
+no bevels, no extra detail, so it reads at 16px. One source: `src/logo.svg`.
+The in-app mark (`VaultMark`) loads it directly; `scripts/make-icon.sh`
+renders it onto a padded 1024 canvas and runs `tauri icon` for every app
+icon size. Edit the SVG, run the script, rebuild.
+
+## 3b. Sheets: one decision at a time
+
+A title you do not own asks first whether you have seen it. The unseen state
+offers **I've seen it / Add to watchlist / Not interested**. "I've seen it"
+swaps in the date, stars and Favorite with **Log as watched**, and removes the
+watchlist and dismiss options. Suggestions are filtered against the live
+library at render, so anything you log or add elsewhere drops out of Home
+straight away.
 
 ## 4. Voice
 
@@ -99,7 +107,8 @@ Numbers get the display face when they're the point, mono when they're metadata.
 
 ## 5. Implementation
 
-The single source of truth is `src/styles.css` — the token blocks at the top
-define every value above as CSS custom properties for both themes
-(`:root` / `:root[data-theme="dark"]`). To restyle anything, change tokens, not
-component rules.
+The single source of truth is `src/styles.css`: the token blocks at the top
+define every value above for both themes (`:root` / `:root[data-theme="dark"]`),
+and the **CLAY SKIN** block at the end of the file holds the component
+treatment (raised, sunken, pressed). To restyle, change tokens first, then
+the clay skin; leave the older component rules above it alone.

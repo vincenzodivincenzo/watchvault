@@ -253,6 +253,8 @@ function LogWatchModal({ kind, item, onConfirm, onClose }) {
       onClose={onClose}
       title={item.title}
       art={<Poster item={item} />}
+      tmdb={item.meta?.tmdbId ? { kind, id: item.meta.tmdbId } : null}
+      omdb={item.omdb || null}
       facts={[
         kind === "movie"
           ? "Log this movie as watched"
@@ -260,7 +262,6 @@ function LogWatchModal({ kind, item, onConfirm, onClose }) {
       ]}
       extra={
         <>
-          <CommunityRatings omdb={item.omdb} />
           <Providers item={item} />
         </>
       }

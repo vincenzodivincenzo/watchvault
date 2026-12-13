@@ -46,6 +46,9 @@ function ScreenCatalogDetail({ entry, owned, lib, update, notify, onClose }) {
   const [fav, setFav] = useState(false);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [busy, setBusy] = useState(null); // "watch" | "list" | "fav" | null
+  // Not owned yet: first ask whether you have seen it. "Seen" shows the date,
+  // stars and heart and hides the watchlist, which only fits an unseen title.
+  const [seen, setSeen] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
 
   useEffect(() => {
@@ -108,40 +111,48 @@ function ScreenCatalogDetail({ entry, owned, lib, update, notify, onClose }) {
           ownedPatch((x) => (x.isFavorite = !x.isFavorite))
         ),
       ]
-    : [
-        {
-          id: "watched",
-          label: busy === "watch" ? "Logging…" : `✓ Add as watched${rating ? ` · ★ ${rating}` : ""}`,
-          variant: "primary",
-          disabled: !!busy,
-          onClick: () =>
-            run("watch", () => add({ watched: true }), (t) => {
-              notify(
-                `“${t}” logged as watched${rating ? ` · ★ ${rating}` : ""}${
-                  isMovie ? "" : " (all aired episodes)"
-                }`
-              );
-            }),
-        },
-        {
-          id: "list",
-          label: busy === "list" ? "Adding…" : "＋ Add to watchlist",
-          disabled: !!busy,
-          onClick: () =>
-            run("list", () => add(), (t) => notify(`Added “${t}” to your watchlist`)),
-        },
-        favoriteAction(fav, () => {
-          // Nothing to hold the flag on yet, so the heart adds the title.
-          setFav(true);
-          run("fav", () => add({ favorite: true }), (t) =>
-            notify(`Added “${t}” to your library as a favorite`)
-          );
-        }, { disabled: !!busy }),
-      ];
+    : seen
+      ? [
+          {
+            id: "watched",
+            label: busy === "watch" ? "Logging…" : `✓ Log as watched${rating ? ` · ★ ${rating}` : ""}`,
+            variant: "primary",
+            disabled: !!busy,
+            onClick: () =>
+              run("watch", () => add({ watched: true }), (t) => {
+                notify(
+                  `“${t}” logged as watched${rating ? ` · ★ ${rating}` : ""}${
+                    isMovie ? "" : " (all aired episodes)"
+                  }`
+                );
+              }),
+          },
+          favoriteAction(fav, () => setFav((v) => !v), { disabled: !!busy }),
+        ]
+      : [
+          {
+            id: "seen",
+            label: "✓ I've seen it",
+            variant: "primary",
+            disabled: !!busy,
+            onClick: () => setSeen(true),
+          },
+          {
+            id: "list",
+            label: busy === "list" ? "Adding…" : "＋ Add to watchlist",
+            disabled: !!busy,
+            onClick: () =>
+              run("list", () => add({ favorite: false, stars: 0 }), (t) =>
+                notify(`Added “${t}” to your watchlist`)
+              ),
+          },
+        ];
 
   const ratingCtl = owned
     ? { value: owned.rating || 0, onChange: (v) => ownedPatch((x) => (x.rating = v)) }
-    : { value: rating, onChange: (v) => setRating(v || 0) };
+    : seen
+      ? { value: rating, onChange: (v) => setRating(v || 0) }
+      : null;
 
   const facts = [
     entry.year,
@@ -166,7 +177,7 @@ function ScreenCatalogDetail({ entry, owned, lib, update, notify, onClose }) {
       tags={(det?.genres || []).map((g) => g.name)}
       overview={entry.meta?.overview || det?.overview || "No description available."}
       aside={
-        owned ? null : (
+        owned || !seen ? null : (
           <label className="detail-date">
             Watched on{" "}
             <input
@@ -180,12 +191,19 @@ function ScreenCatalogDetail({ entry, owned, lib, update, notify, onClose }) {
       }
       actions={actions}
       rating={ratingCtl}
+      tmdb={{ kind: entry.kind, id: entry.tmdbId }}
+      omdb={owned?.omdb || null}
+      minorActions={
+        !owned && seen
+          ? [{ id: "back", label: "← Not seen it", disabled: !!busy, onClick: () => setSeen(false) }]
+          : []
+      }
       hint={
         owned
           ? `Already in your library — it is on the ${isMovie ? "Movies" : "TV Shows"} shelf above.`
-          : isMovie
+          : isMovie || !seen
             ? null
-            : "“Add as watched” marks every aired episode on that date (kept out of time charts as logged history)."
+            : "“Log as watched” marks every aired episode on that date (kept out of time charts as logged history)."
       }
     />
   );

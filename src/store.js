@@ -113,3 +113,14 @@ export async function exportBackup(lib) {
   URL.revokeObjectURL(a.href);
   return true;
 }
+
+// Open a web page in the default browser (the app window never navigates
+// away). Tauri needs the opener plugin; a plain browser just opens a tab.
+export async function openExternal(url) {
+  if (!url) return;
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    return openUrl(url);
+  }
+  window.open(url, "_blank", "noopener");
+}

@@ -12,7 +12,7 @@ import { searchMovies, searchTv } from "./tmdb.js";
 // A catalogue result normalised into the same shape a library item has, so
 // <Poster> renders it without knowing where it came from. `raw` is
 // kept for the add path, which needs the source's own fields.
-function fromTmdb(r) {
+export function fromTmdb(r) {
   const isMovie = r.media_type === "movie";
   const date = isMovie ? r.release_date : r.first_air_date;
   return {
@@ -31,9 +31,20 @@ function fromTmdb(r) {
 export const CATALOG_SOURCE = {
   movie: "TMDB",
   show: "TMDB",
+  all: "TMDB",
 };
 
 async function runSearch(kind, term, tmdbKey, signal) {
+  // Home searches films and series at once, most popular first.
+  if (kind === "all") {
+    const [films, series] = await Promise.all([
+      searchMovies(tmdbKey, term, { signal }),
+      searchTv(tmdbKey, term, { signal }),
+    ]);
+    return [...films, ...series]
+      .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+      .map(fromTmdb);
+  }
   if (kind === "movie") return (await searchMovies(tmdbKey, term, { signal })).map(fromTmdb);
   return (await searchTv(tmdbKey, term, { signal })).map(fromTmdb);
 }

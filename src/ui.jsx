@@ -1,6 +1,8 @@
 import React from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { img } from "./tmdb.js";
+import logoUrl from "./logo.svg";
+import { LayerContext, TopLayerContext } from "./genres.js";
 import {
   showSignal,
   isEnded,
@@ -11,42 +13,19 @@ import {
 
 export { isCanonSeason, isCanonEpisode, isAiredEpisode };
 
-// The in-app brand mark — the same vault-dial/film-reel as the macOS icon.
+// The in-app brand mark: the same clay vault ring as the macOS icon, drawn
+// from one file (src/logo.svg) so the two never drift apart.
 export function VaultMark({ size = 26 }) {
-  const id = React.useId();
   return (
-    <svg width={size} height={size} viewBox="0 0 1024 1024" aria-hidden="true">
-      <defs>
-        <linearGradient id={`${id}b`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#2b2420" />
-          <stop offset="1" stopColor="#141210" />
-        </linearGradient>
-        <linearGradient id={`${id}a`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#f0aa3e" />
-          <stop offset="1" stopColor="#cc7f0d" />
-        </linearGradient>
-      </defs>
-      <rect width="1024" height="1024" rx="230" fill={`url(#${id}b)`} />
-      <circle cx="512" cy="512" r="252" fill="none" stroke={`url(#${id}a)`} strokeWidth="46" />
-      <g stroke={`url(#${id}a)`} strokeWidth="34" strokeLinecap="round">
-        <line x1="512" y1="176" x2="512" y2="236" />
-        <line x1="512" y1="788" x2="512" y2="848" />
-        <line x1="176" y1="512" x2="236" y2="512" />
-        <line x1="788" y1="512" x2="848" y2="512" />
-        <line x1="274.6" y1="274.6" x2="317" y2="317" />
-        <line x1="707" y1="707" x2="749.4" y2="749.4" />
-        <line x1="749.4" y1="274.6" x2="707" y2="317" />
-        <line x1="317" y1="707" x2="274.6" y2="749.4" />
-      </g>
-      <g fill={`url(#${id}a)`}>
-        <circle cx="512" cy="400" r="52" />
-        <circle cx="618.5" cy="477.4" r="52" />
-        <circle cx="577.8" cy="602.6" r="52" />
-        <circle cx="446.2" cy="602.6" r="52" />
-        <circle cx="405.5" cy="477.4" r="52" />
-      </g>
-      <circle cx="512" cy="512" r="40" fill={`url(#${id}a)`} />
-    </svg>
+    <img
+      src={logoUrl}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      style={{ display: "block", flex: "0 0 auto" }}
+    />
   );
 }
 
@@ -256,8 +235,11 @@ export function Stars({ value, onChange }) {
 // `title` is required for an accessible dialog. It is rendered visually hidden
 // because every one of these modals already shows the title in its own layout.
 export function Modal({ onClose, children, className = "", title }) {
+  // Hidden (not closed) while a genre or person page sits above its layer.
+  const layer = React.useContext(LayerContext);
+  const top = React.useContext(TopLayerContext);
   return (
-    <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
+    <DialogPrimitive.Root open={layer === top} onOpenChange={(open) => !open && onClose()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="overlay">
           <DialogPrimitive.Content

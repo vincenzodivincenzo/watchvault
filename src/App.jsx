@@ -11,6 +11,9 @@ import DiscoverView from "./views/DiscoverView.jsx";
 import WatchlistView from "./views/WatchlistView.jsx";
 import { VaultMark, Icon, nextEpisode, epCode } from "./ui.jsx";
 import CommandPalette from "./CommandPalette.jsx";
+import GenreView from "./views/GenreView.jsx";
+import PersonView from "./views/PersonView.jsx";
+import { BrowseContext, LayerContext, TopLayerContext, KeysContext } from "./genres.js";
 
 const NAV = [
   { id: "discover", label: "Home", icon: "home" },
@@ -24,6 +27,7 @@ const NAV = [
 // Search is not a section any more: each shelf searches its own catalogue
 // through the one box in the toolbar. These are the shelves that have one.
 const SHELVES = {
+  discover: "Search movies and series…",
   movies: "Search your films and TMDB…",
   shows: "Search your series and TMDB…",
   watchlist: "Filter your watchlist…",
@@ -177,6 +181,25 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
 
+  // Genre and person pages stack as layers over the current screen. Nothing
+  // underneath unmounts, so Back lands on the exact card you clicked from,
+  // still open, with whatever you had typed or picked in it.
+  const [browse, setBrowse] = useState([]); // [{ type: "genre", name } | { type: "person", id, name }]
+  const browseApi = useMemo(
+    () => ({
+      openGenre: (name) => name && setBrowse((b) => [...b, { type: "genre", name, key: `g-${name}-${b.length}` }]),
+      openPerson: (id, name) => id && setBrowse((b) => [...b, { type: "person", id, name, key: `p-${id}-${b.length}` }]),
+    }),
+    []
+  );
+  const browseBack = useCallback(() => setBrowse((b) => b.slice(0, -1)), []);
+  // Going anywhere from the sidebar leaves browsing entirely.
+  useEffect(() => setBrowse([]), [view]);
+  const keys = useMemo(
+    () => ({ tmdbKey: lib?.settings?.tmdbKey || "", omdbKey: lib?.settings?.omdbKey || "" }),
+    [lib?.settings?.tmdbKey, lib?.settings?.omdbKey]
+  );
+
   // Log the next aired episode of a show without opening anything.
   const markNextEpisode = useCallback(
     (uuid) => {
@@ -300,6 +323,9 @@ export default function App() {
   };
 
   return (
+    <KeysContext.Provider value={keys}>
+    <BrowseContext.Provider value={browseApi}>
+    <TopLayerContext.Provider value={browse.length}>
     <div className="app">
       <aside className="sidebar">
         <div className="brand">
@@ -309,7 +335,7 @@ export default function App() {
           <button
             key={n.id}
             className={`nav-item ${view === n.id ? "active" : ""}`}
-            onClick={() => setView(n.id)}
+            onClick={() => { setView(n.id); setBrowse([]); }}
           >
             <span className="icon">
               <Icon name={n.icon} />
@@ -337,11 +363,13 @@ export default function App() {
         {/* Native titlebar handles move/resize; the toolbar doubles as a
             drag surface, Safari-style. */}
         <div className="topbar" data-tauri-drag-region="">
-          <h1 data-tauri-drag-region="">{NAV.find((n) => n.id === view)?.label}</h1>
+          <h1 data-tauri-drag-region="">
+            {browse.length ? browse[browse.length - 1].name : NAV.find((n) => n.id === view)?.label}
+          </h1>
           {/* One box per shelf. It filters what you own and searches the
               catalogue behind it at the same time, so adding a title and
               finding one are the same gesture — there is no ＋ Add elsewhere. */}
-          {SHELVES[view] && (
+          {SHELVES[view] && !browse.length && (
             <input
               ref={searchRef}
               className="search"
@@ -351,7 +379,8 @@ export default function App() {
             />
           )}
         </div>
-        <div className="content">
+        <div className="content-wrap">
+        <div className="content" inert={browse.length ? true : undefined}>
           {view === "movies" && (
             <MoviesView
               lib={lib}
@@ -378,9 +407,11 @@ export default function App() {
           {view === "discover" && (
             <DiscoverView
               lib={lib}
+              query={query}
               update={update}
               notify={notify}
               onOpenShow={openShowFromHome}
+              onOpenMovie={openMovieFromPalette}
             />
           )}
           {view === "stats" && <StatsView lib={lib} />}
@@ -392,6 +423,18 @@ export default function App() {
               notify={notify}
             />
           )}
+        </div>
+        {browse.map((b, i) => (
+          <LayerContext.Provider value={i + 1} key={b.key}>
+            <div className="browse-layer" hidden={i !== browse.length - 1}>
+              {b.type === "genre" ? (
+                <GenreView name={b.name} lib={lib} update={update} notify={notify} onBack={browseBack} />
+              ) : (
+                <PersonView id={b.id} lib={lib} update={update} notify={notify} onBack={browseBack} />
+              )}
+            </div>
+          </LayerContext.Provider>
+        ))}
         </div>
       </main>
 
@@ -408,5 +451,8 @@ export default function App() {
 
       {toast && <div className="toast">{toast}</div>}
     </div>
+    </TopLayerContext.Provider>
+    </BrowseContext.Provider>
+    </KeysContext.Provider>
   );
 }

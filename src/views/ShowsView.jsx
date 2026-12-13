@@ -342,7 +342,8 @@ function ShowDetail({ show, lib, patch, onRemove, notify, onClose }) {
       ]}
       notes={[cadence]}
       tags={s.meta?.genres || []}
-      extra={<CommunityRatings omdb={s.omdb} />}
+      tmdb={s.meta?.tmdbId ? { kind: "show", id: s.meta.tmdbId } : null}
+      omdb={s.omdb || null}
       overview={s.meta?.overview}
       actions={[
         favoriteAction(s.isFavorite, () => patch(s.uuid, (x) => (x.isFavorite = !x.isFavorite))),
