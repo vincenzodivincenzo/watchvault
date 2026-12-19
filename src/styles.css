@@ -2690,3 +2690,12 @@ textarea:focus-visible {
     transform: none;
   }
 }
+
+/* ---------- Overlay title bar ---------- */
+/* The window has no title bar of its own; the traffic lights float over the
+   sidebar's top-left corner, so the sidebar starts below them. */
+.sidebar .titlebar-drag {
+  height: 34px;
+  flex: 0 0 34px;
+  margin: -18px -12px 0;
+}

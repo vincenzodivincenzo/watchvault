@@ -328,6 +328,8 @@ export default function App() {
     <TopLayerContext.Provider value={browse.length}>
     <div className="app">
       <aside className="sidebar">
+        {/* Room for the traffic lights, and a handle to move the window. */}
+        <div className="titlebar-drag" data-tauri-drag-region="" />
         <div className="brand">
           <VaultMark size={28} /> WatchVault
         </div>
@@ -360,7 +362,7 @@ export default function App() {
       </aside>
 
       <main className="main">
-        {/* Native titlebar handles move/resize; the toolbar doubles as a
+        {/* The title bar is overlaid (tauri.conf.json): the toolbar is the
             drag surface, Safari-style. */}
         <div className="topbar" data-tauri-drag-region="">
           <h1 data-tauri-drag-region="">
